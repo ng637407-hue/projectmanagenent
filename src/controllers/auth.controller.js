@@ -146,6 +146,7 @@ const getCurrentUser = asyncHandler (async (req, res) => {
 });
 
 // ------------------ VERIFY EMAIL ------------------
+
 const verifyEmail = asyncHandler (async (req, res) => {
     const { verificationToken } = req.params;
 
@@ -216,6 +217,8 @@ const resendEmailverification = asyncHandler (async (req, res) => {
     });
 
     // -------------- Refresh Access Token --------
+
+
 const refreshAccessToken = asyncHandler(async (req, res) => {
     const incomingRefreshToken = req.cookies.refreshToken || req.body.refreshToken;
 
@@ -266,6 +269,99 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
     }
 });
 
+// ---------------- forgot password -------------------------
+
+const forgotPasswordRequest = asyncHandler(async (req, res) => {
+   const {email} = req.body
+const user = await User.findOne({email})
+ if(!user){
+    throw new ApiError(404, "User does not exists", [])
+ }
+const {unHashedToken, hashedToken, tokenExpiry}  = user.generateTemporaryToken();
+ 
+user.forgotPasswordToken = hashedToken
+user.forgotPasswordExpiry = tokenExpiry
+
+await user.save({validateBeforeSave: false})
+
+await sendEmail({
+        email: user?.email,
+        subject: "Password reset request",
+        mailgenContent: forgotPasswordMailgenContent(
+            user.username,
+            `${process.env.FORGOT_PASSWORD_REDIRECT_URL}/${unHashedToken}`,
+        ),
+    });
+
+    return res  
+    .status(200)
+    .json(
+       new APIResponse(
+        200,
+        {},
+        "password reset mail has been sent on your  mail id"
+       )
+    )
+ 
+})
+// ------------------ Reset forgot password ------------------
+
+const resetForgotPassword = asyncHandler(async (req, res) => {
+    const {resetToken} = req.params
+    const {newPassword} = req.body
+
+    let hashedToken = crypto
+    .createHash("sha256")
+    .update(resetToken)
+    .digest("hex")
+
+  const user = await User.findOne({
+        forgotPasswordToken: hashedToken,
+        forgotPasswordExpiry: {$gt: Date.now()}
+    })
+
+    if(!user){
+        throw new ApiError(489, "Token is invalid or expired")
+    }
+
+    user.forgotPasswordExpiry = undefined
+    user.forgotPasswordToken = undefined
+
+    user.password = newPassword
+    await user.save({validateBeforeSave: false})
+
+    return res
+    .status(200)
+    .json(
+        new APIResponse(
+        200,
+        {},
+        "password reset successfully"
+    ));
+})
+
+const changeCurrentPassword = asyncHandler(async (req, res) => {
+    const {oldPassword, newPassword} = req.body
+
+const user =  User.findById(req.user?._id);
+
+const isPasswordValid = await user.isPasswordCorrect(oldPassword)
+
+if(!isPasswordValid){
+    throw new ApiError(400, "Invalid old password")
+}
+
+user.password = newPassword
+await user .save({validateBeforeSave: false})
+
+return res
+.status(200)
+.json(
+    new APIResponse(
+        200,{}, "password changed successfully"
+    )
+);
+});
 // ------------------ EXPORTS ------------------
 export { 
   registerUser, 
@@ -274,6 +370,10 @@ export {
   getCurrentUser, 
   verifyEmail, 
   resendEmailverification, 
-  refreshAccessToken 
+  refreshAccessToken, 
+  forgotPasswordRequest,
+  changeCurrentPassword,
+  resetForgotPassword,
 };
+
 
